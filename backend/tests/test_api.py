@@ -1,0 +1,60 @@
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.safety import GENERIC_PROMPT, suggestion_is_safe
+
+client = TestClient(app)
+
+
+def body(**kw):
+    base = {"transcript": "hello", "speaker": "staff", "source_lang": "ta", "target_lang": "hi"}
+    return {**base, **kw}
+
+
+def test_health():
+    assert client.get("/api/health").json() == {"status": "ok"}
+
+
+def test_turn_returns_full_contract():
+    data = client.post("/api/turn", json=body()).json()
+    for key in ("heard", "normalized", "translation", "suggested_reply", "confidence", "needs_confirmation"):
+        assert key in data
+
+
+def test_phrase_table_hit_skips_model():
+    r = client.post("/api/turn", json=body(transcript="ஏதாவது அலர்ஜி இருக்கா?")).json()
+    assert r["source"] == "table"
+    assert "एलर्जी" in r["translation"]
+
+
+def test_suggestion_filter():
+    assert suggestion_is_safe("Kitne din se hai, yeh bataiye.")
+    assert not suggestion_is_safe("Aap kehiye: teen din.")
+    assert not suggestion_is_safe("Say 3 days")
+
+
+def test_unsafe_suggestion_replaced(monkeypatch):
+    from app import main
+    from app.schemas import TurnResponse
+
+    class Bad:
+        async def translate(self, req):
+            return TurnResponse(heard="x", normalized="x", translation="y",
+                                suggested_reply="Say 3 days", confidence=0.9, needs_confirmation=False)
+
+    monkeypatch.setattr(main, "_provider", Bad())
+    r = client.post("/api/turn", json=body()).json()
+    assert r["suggested_reply"] == GENERIC_PROMPT["hi"]
+
+
+def test_low_confidence_needs_confirmation(monkeypatch):
+    from app import main
+    from app.schemas import TurnResponse
+
+    class Unsure:
+        async def translate(self, req):
+            return TurnResponse(heard="x", normalized="x", translation="y",
+                                suggested_reply="", confidence=0.3, needs_confirmation=False)
+
+    monkeypatch.setattr(main, "_provider", Unsure())
+    assert client.post("/api/turn", json=body()).json()["needs_confirmation"] is True
