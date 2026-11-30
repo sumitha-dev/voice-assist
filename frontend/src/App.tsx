@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadPhrases, postRecap, postTurnSafe } from "./api";
-import { Check, Chat, Hourglass, Mic, Phone, Pill, Play, Repeat, Speaker, SpeakerOff, Stop, Swap, Warning } from "./Icons";
+import { Check, CheckCircle, Chat, Clock, MicHero, PlayCircle,  Hourglass, Mic, Phone, Pill, Play, Repeat, Speaker, SpeakerOff, Stop, Swap, Warning } from "./Icons";
 import { LANGS, type Lang } from "./languages";
 import { SAMPLES, YES, noisyStaffLine } from "./sample";
 import { availableVoices, listen, speak, speechSupported, stopSpeaking, type Listener } from "./speech";
@@ -379,21 +379,25 @@ export default function App() {
 
       <footer className="dock-wrap">
         <div className="dock">
-          <button className={`dbtn ${slow ? "on" : ""}`} onClick={() => setSlow((v) => !v)} aria-label="Slow" aria-pressed={slow}>
-            <Hourglass size={24} />
+          <button className={`dbtn amber ${slow ? "on" : ""}`} onClick={() => setSlow((v) => !v)} aria-label="Slow" aria-pressed={slow} title="Slow speech">
+            <Clock size={20} />
+            <span className="dlabel">Slow</span>
           </button>
-          <div className={`herowrap ${phase === "listening" ? "live" : ""}`}>
-            <span className="ring r2" /><span className="ring r1" />
+          <div className="herowrap">
+            <span className={`ring r1 ${phase === "idle" ? "" : "live"}`} /><span className="ring r2" />
             <button className={`hero ${phase === "idle" ? "" : "busy"}`} onClick={start} aria-label="Microphone">
-              {phase === "idle" ? <Mic size={32} /> : <Stop size={30} />}
+              {phase === "idle" ? <MicHero size={32} /> : <Stop size={30} />}
             </button>
           </div>
           <div className="herowrap">
-            <button className="hero replay" onClick={repeat} aria-label="Repeat" disabled={sampleOn || !ex.patientMeaning}>
-              <Speaker size={32} />
+            <button className="hero replay" onClick={repeat} aria-label="Repeat" title="Repeat" disabled={sampleOn || !ex.patientMeaning}>
+              <PlayCircle size={32} />
             </button>
           </div>
-          <button className="dbtn g" onClick={done} aria-label={patient.strings.done}><Check size={24} /></button>
+          <button className="dbtn emerald" onClick={done} aria-label={patient.strings.done} title="Done and recap">
+            <CheckCircle size={20} />
+            <span className="dlabel">Done</span>
+          </button>
         </div>
       </footer>
     </div>
