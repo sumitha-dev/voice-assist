@@ -1,6 +1,6 @@
 """Phrase table: checked before the model, and the offline fallback.
 
-Staff phrases are Tamil -> {hi, te}. Patient phrases are hi/te -> {ta}.
+Each phrase is registered in all directions between ta, hi and te.
 DRAFT TRANSLATIONS: have a native Tamil, Hindi and Telugu speaker verify before any real use.
 """
 
@@ -61,11 +61,17 @@ def _norm(text: str) -> str:
     return " ".join(out.split())
 
 
-for ta, hi, te in _STAFF:
-    PHRASES[("ta", _norm(ta))] = {"hi": hi, "te": te}
-for hi, te, ta in _PATIENT:
-    PHRASES[("hi", _norm(hi))] = {"ta": ta}
-    PHRASES[("te", _norm(te))] = {"ta": ta}
+def _register(ta: str, hi: str, te: str) -> None:
+    """Every phrase works in every direction between the three languages."""
+    variants: dict[Lang, str] = {"ta": ta, "hi": hi, "te": te}
+    for src, text in variants.items():
+        PHRASES.setdefault((src, _norm(text)), {}).update({l: t for l, t in variants.items() if l != src})
+
+
+for _ta, _hi, _te in _STAFF:
+    _register(_ta, _hi, _te)
+for _hi, _te, _ta in _PATIENT:
+    _register(_ta, _hi, _te)
 
 
 def lookup(source: Lang, target: Lang, text: str) -> str | None:

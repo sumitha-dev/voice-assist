@@ -17,7 +17,7 @@ interface Exchange {
 }
 
 const EMPTY: Exchange = { staffText: "", patientMeaning: "", coaching: "", patientText: "", staffMeaning: "" };
-const STAFF_LANGS: Lang[] = ["ta", "te"];
+const STAFF_LANGS: Lang[] = ["ta", "te", "hi"];
 const PATIENT_LANGS: Lang[] = ["hi", "te", "ta"];
 
 export default function App() {

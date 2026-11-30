@@ -114,3 +114,14 @@ def test_staff_turn_returns_nudge_and_patient_turn_does_not():
     assert "एलर्जी" in r["nudge"]
     p = client.post("/api/turn", json=body(transcript="हाँ", speaker="patient", source_lang="hi", target_lang="ta")).json()
     assert p["nudge"] == ""
+
+
+def test_telugu_to_hindi_and_tamil_table_hits():
+    for target in ("hi", "ta"):
+        r = client.post("/api/turn", json=body(transcript="మీకు ఏదైనా అలెర్జీ ఉందా?", source_lang="te", target_lang=target)).json()
+        assert r["source"] == "table" and r["translation"]
+
+
+def test_hindi_staff_to_telugu_patient():
+    r = client.post("/api/turn", json=body(transcript="क्या आपको बुखार है?", source_lang="hi", target_lang="te")).json()
+    assert r["source"] == "table" and "జ్వరం" in r["translation"]
