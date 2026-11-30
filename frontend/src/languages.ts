@@ -15,6 +15,10 @@ export interface LangPack {
     listening: string;
     translating: string;
     speaking: string;
+    interpreter: string;
+    readback: (heard: string) => string;
+    yesWords: string[];
+    noWords: string[];
   };
 }
 
@@ -28,6 +32,10 @@ export const LANGS: Record<Lang, LangPack> = {
       sayItAgain: "दोबारा सुनिए",
       done: "खत्म",
       listening: "सुन रहा है", translating: "अनुवाद", speaking: "बोल रहा है",
+      interpreter: "मुझे ठीक से समझ नहीं आया। कृपया दुभाषिया मांगिए।",
+      readback: (t) => `मैंने सुना: ${t}। सही है? हाँ बोलिए या नहीं बोलिए।`,
+      yesWords: ["हाँ", "हां", "जी", "haan", "han", "yes"],
+      noWords: ["नहीं", "नही", "ना ", "nahin", "nahi", "no"],
     },
   },
   te: {
@@ -39,6 +47,10 @@ export const LANGS: Record<Lang, LangPack> = {
       sayItAgain: "మళ్లీ వినండి",
       done: "అయింది",
       listening: "వింటోంది", translating: "అనువాదం", speaking: "మాట్లాడుతోంది",
+      interpreter: "నాకు సరిగా అర్థం కాలేదు. దయచేసి ఇంటర్‌ప్రెటర్‌ను అడగండి.",
+      readback: (t) => `నేను విన్నాను: ${t}. సరేనా? అవును అనండి లేదా కాదు అనండి.`,
+      yesWords: ["అవును", "ఔను", "avunu", "yes"],
+      noWords: ["కాదు", "లేదు", "kaadu", "no"],
     },
   },
   ta: {
@@ -50,6 +62,10 @@ export const LANGS: Record<Lang, LangPack> = {
       sayItAgain: "மீண்டும் கேளுங்கள்",
       done: "முடிந்தது",
       listening: "கேட்கிறது", translating: "மொழிபெயர்ப்பு", speaking: "பேசுகிறது",
+      interpreter: "எனக்கு சரியாகப் புரியவில்லை. மொழிபெயர்ப்பாளரைக் கேளுங்கள்.",
+      readback: (t) => `நான் கேட்டது: ${t}. சரியா? ஆமா அல்லது இல்லை என்று சொல்லுங்கள்.`,
+      yesWords: ["ஆமா", "ஆம்", "yes"],
+      noWords: ["இல்லை", "no"],
     },
   },
 };

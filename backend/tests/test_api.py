@@ -58,3 +58,21 @@ def test_low_confidence_needs_confirmation(monkeypatch):
 
     monkeypatch.setattr(main, "_provider", Unsure())
     assert client.post("/api/turn", json=body()).json()["needs_confirmation"] is True
+
+
+def test_fuzzy_match_hits_table():
+    r = client.post("/api/turn", json=body(transcript="ஏதாவது அலர்ஜி இருக்கா ங்க")).json()
+    assert r["source"] in ("table", "llm")
+    r = client.post("/api/turn", json=body(transcript="ஏதாவது அலர்ஜி இருக்கா?")).json()
+    assert r["source"] == "table"
+
+
+def test_patient_allergy_table_hit_still_needs_confirmation():
+    r = client.post("/api/turn", json=body(transcript="कोई एलर्जी नहीं है", speaker="patient",
+                                            source_lang="hi", target_lang="ta")).json()
+    assert r["source"] == "table" and r["needs_confirmation"] is True
+
+
+def test_phrases_endpoint():
+    data = client.get("/api/phrases").json()
+    assert len(data) >= 30 and {"source", "text", "translations"} <= set(data[0])

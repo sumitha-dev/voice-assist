@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { postTurn } from "./api";
-import { Check, Chat, Ear, Hourglass, Mic, Phone, Pill, Play, Repeat, Speaker, SpeakerOff, Stop, Swap, Warning } from "./Icons";
+import { loadPhrases, postTurnSafe } from "./api";
+import { Check, Chat, Hourglass, Mic, Phone, Pill, Play, Repeat, Speaker, SpeakerOff, Stop, Swap, Warning } from "./Icons";
 import { LANGS, type Lang } from "./languages";
 import { SAMPLES, YES, noisyStaffLine } from "./sample";
 import { availableVoices, listen, speak, speechSupported, stopSpeaking, type Listener } from "./speech";
@@ -18,9 +18,6 @@ interface Exchange {
 
 const EMPTY: Exchange = { staffText: "", patientMeaning: "", coaching: "", patientText: "", staffMeaning: "" };
 const STAFF_LANG: Lang = "ta";
-const ICON: Record<Phase, ReactNode> = {
-  idle: <Mic size={32} />, listening: <Ear size={32} />, translating: <Swap size={32} />, speaking: <Speaker size={32} />,
-};
 
 export default function App() {
   const [patientLang, setPatientLang] = useState<Lang>("hi");
@@ -37,6 +34,8 @@ export default function App() {
   const patient = LANGS[patientLang];
   const staff = LANGS[STAFF_LANG];
 
+  useEffect(() => { void loadPhrases(); }, []);
+
   useEffect(() => {
     const read = () => setVoices(availableVoices(["hi-IN", "ta-IN", "te-IN"]));
     read();
@@ -51,20 +50,61 @@ export default function App() {
     setPhase("idle");
   }, []);
 
-  /** Listen with up to 2 noisy retries; null means give up. */
+  const isYes = (text: string, lang: Lang) => {
+    const t = text.toLowerCase();
+    const { yesWords, noWords } = LANGS[lang].strings;
+    return yesWords.some((w) => t.includes(w)) && !noWords.some((w) => t.includes(w));
+  };
+
+  /**
+   * Listen once per turn. Noise (heard but unclear): "please repeat", 2 retries, then null.
+   * Silence: prompt once after 6 s, then keep waiting (up to 3 more windows), then null.
+   */
   const hear = async (id: number, lang: Lang) => {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (id !== run.current) return null;
+    const pack = LANGS[lang];
+    let noisy = 0, silent = 0, prompted = false;
+    while (id === run.current && noisy < 3 && silent < 4) {
       setPhase("listening");
-      listener.current = listen(LANGS[lang].locale);
+      listener.current = listen(pack.locale);
       const heard = await listener.current.result;
       if (id !== run.current) return null;
-      if (heard && heard.transcript.trim().length > 1 && heard.confidence >= 0.4) return heard;
+      if (!heard) {
+        silent++;
+        if (!prompted) {
+          prompted = true;
+          setPhase("speaking");
+          await speak(pack.strings.silence, pack.locale, slow);
+        }
+        continue;
+      }
+      if (heard.transcript.trim().length > 1 && heard.confidence >= 0.4) return heard;
+      noisy++;
       setPhase("speaking");
-      await speak(LANGS[lang].strings.noisy, LANGS[lang].locale, slow);
-      if (attempt === 1) setNote(<><SpeakerOff size={28} /><Phone size={28} /></>);
+      await speak(pack.strings.noisy, pack.locale, slow);
+      if (noisy === 2) setNote(<><SpeakerOff size={28} /><Phone size={28} /></>);
     }
     return null;
+  };
+
+  /** Low confidence or failure: say so and send the patient to a human interpreter. Never guess. */
+  const handoff = async (id: number) => {
+    if (id !== run.current) return;
+    setNote(<><Warning size={28} /><Phone size={28} /></>);
+    setPhase("speaking");
+    await speak(patient.strings.interpreter, patient.locale, slow);
+  };
+
+  /** Read back what we understood; only a clear yes lets it through. Two misses -> false. */
+  const confirm = async (id: number, heardText: string) => {
+    for (let tries = 0; tries < 2; tries++) {
+      if (id !== run.current) return false;
+      setPhase("speaking");
+      await speak(patient.strings.readback(heardText), patient.locale, slow);
+      const a = await hear(id, patientLang);
+      if (!a) return false;
+      if (isYes(a.transcript, patientLang)) return true;
+    }
+    return false;
   };
 
   const start = async () => {
@@ -80,27 +120,34 @@ export default function App() {
         const s = await hear(id, STAFF_LANG);
         if (!s) break;
         setPhase("translating");
-        const t = await postTurn({
+        const t = await postTurnSafe({
           transcript: s.transcript, speaker: "staff", source_lang: STAFF_LANG, target_lang: patientLang,
           recognition_confidence: s.confidence, history: history.current,
         });
         if (id !== run.current) break;
+        if (t.source === "fallback" || t.confidence < 0.4 || !t.translation) { await handoff(id); break; }
         history.current.push(t.normalized);
-        setEx((e) => ({ ...e, staffText: s.transcript, patientMeaning: t.translation, coaching: t.suggested_reply }));
+        setEx((e) => ({ ...e, staffText: s.transcript, patientMeaning: t.translation, coaching: t.suggested_reply, patientText: "", staffMeaning: "" }));
         setPhase("speaking");
         await speak(t.translation, patient.locale, slow);
         if (t.suggested_reply) await speak(t.suggested_reply, patient.locale, slow);
         // 2. patient replies
-        // TODO(milestone 4): read-back gate when t.needs_confirmation, silence prompt after 6 s.
         const p = await hear(id, patientLang);
         if (!p) break;
         setPhase("translating");
-        const r = await postTurn({
+        const r = await postTurnSafe({
           transcript: p.transcript, speaker: "patient", source_lang: patientLang, target_lang: STAFF_LANG,
           recognition_confidence: p.confidence, history: history.current,
         });
         if (id !== run.current) break;
-        setEx((e) => ({ ...e, patientText: p.transcript, staffMeaning: r.translation }));
+        if (r.source === "fallback" || !r.translation) { await handoff(id); break; }
+        setEx((e) => ({ ...e, patientText: p.transcript }));
+        if (r.needs_confirmation && !(await confirm(id, r.normalized))) {
+          await handoff(id);
+          break;
+        }
+        if (id !== run.current) break;
+        setEx((e) => ({ ...e, staffMeaning: r.translation }));
         setPhase("speaking");
         await speak(r.translation, staff.locale, slow);
       }
@@ -179,55 +226,96 @@ export default function App() {
     setPhase("idle");
   };
 
-  const label = (p: Phase) => (p === "idle" ? "" : (patient.strings as Record<string, string>)[p === "speaking" ? "speaking" : p]);
+  const label = (p: Phase) => (p === "idle" ? "" : patient.strings[p]);
 
   if (!speechSupported()) {
     return <main className="app"><p className="warn">Please open in Chrome on Android. / कृपया Chrome खोलें।</p></main>;
   }
 
+  const staffLive = phase === "listening" && (ex.staffText === "" || ex.patientText !== "");
+  const patientLive = phase === "listening" && !staffLive;
+
+  const Wave = () => <span className="wave" aria-hidden="true"><i /><i /><i /><i /><i /></span>;
+
   return (
-    <main className="app">
-      <header className="status" aria-live="polite">
-        <span className="status-icon">{ICON[phase]}</span>
-        <span>{label(phase)}</span>
-        <select aria-label="Patient language" value={patientLang} disabled={phase !== "idle"}
-          onChange={(e) => setPatientLang(e.target.value as Lang)}>
-          {(["hi", "te"] as Lang[]).map((l) => <option key={l} value={l}>{LANGS[l].native}</option>)}
-        </select>
+    <div className="app">
+      <header className="top">
+        <div className="brand">
+          <div className="logo"><span><Mic size={20} /></span></div>
+          <div><b>Bhasha<i>Flow</i></b><small>Clinic voice interpreter</small></div>
+        </div>
+        <div className="pair" aria-live="polite">
+          <span className="chip"><span className="dot a" />{staff.native}</span>
+          <span className="swap"><Swap size={14} /></span>
+          <span className="chip">
+            <span className="dot e" />
+            <select aria-label="Patient language" value={patientLang} disabled={phase !== "idle"}
+              onChange={(e) => setPatientLang(e.target.value as Lang)}>
+              {(["hi", "te"] as Lang[]).map((l) => <option key={l} value={l}>{LANGS[l].native}</option>)}
+            </select>
+          </span>
+        </div>
       </header>
 
-      <section className="captions">
-        <div className="side staff">
-          <h2>{staff.native}</h2>
-          <p className="big">{ex.staffText || "…"}</p>
-          <p className="small">{ex.staffMeaning}</p>
+      <main className="main">
+        <section className={`panel staff ${staffLive ? "live" : ""}`}>
+          <div className="phead">
+            <div className="ptitle">
+              <strong>{staff.native}</strong>
+              {staffLive && <span className="badge a"><Wave />{staff.strings.listening}</span>}
+            </div>
+          </div>
+          <div className="pbody">
+            <p className="big">
+              {ex.staffText || <span className="empty">…</span>}
+              {staffLive && <span className="cursor" />}
+            </p>
+            {ex.staffMeaning && <p className="sub">{ex.staffMeaning}</p>}
+          </div>
+        </section>
+
+        <section className={`panel patient ${patientLive ? "live" : ""}`}>
+          <div className="phead">
+            <div className="ptitle">
+              <strong>{patient.native}</strong>
+              {patientLive && <span className="badge e"><Wave />{patient.strings.listening}</span>}
+              {phase === "speaking" && <span className="badge e"><Speaker size={14} />{patient.strings.speaking}</span>}
+              {phase === "translating" && <span className="badge e"><Swap size={14} />{patient.strings.translating}</span>}
+            </div>
+            <button className="iconbtn" onClick={repeat} aria-label="Repeat"><Speaker size={18} /></button>
+          </div>
+          <div className="pbody">
+            <p className="big">{ex.patientMeaning || <span className="empty">…</span>}</p>
+            {ex.coaching && <p className="coach"><Chat size={26} /><span>{ex.coaching}</span></p>}
+            {ex.patientText && <p className="sub">{ex.patientText}</p>}
+          </div>
+        </section>
+
+        {note && <p className="note">{note}</p>}
+        {recap && (
+          <button className="recap" onClick={replayRecap} aria-label="Replay recap">
+            <Speaker size={28} /><Pill size={28} /><span>{recap}</span>
+          </button>
+        )}
+        {debug && <p className="debug">{Object.entries(voices).map(([l, ok]) => `${l} ${ok ? "yes" : "NO"}`).join("  ")}</p>}
+      </main>
+
+      <footer className="dock-wrap">
+        <div className="dock">
+          <button className={`dbtn ${slow ? "on" : ""}`} onClick={() => setSlow((v) => !v)} aria-label="Slow" aria-pressed={slow}>
+            <Hourglass size={24} />
+          </button>
+          <button className="dbtn a" onClick={playSample} aria-label="Play sample conversation"><Play size={24} /></button>
+          <div className={`herowrap ${phase === "listening" ? "live" : ""}`}>
+            <span className="ring r2" /><span className="ring r1" />
+            <button className={`hero ${phase === "idle" ? "" : "busy"}`} onClick={start} aria-label="Microphone">
+              {phase === "idle" ? <Mic size={32} /> : <Stop size={30} />}
+            </button>
+          </div>
+          <button className="dbtn i" onClick={repeat} aria-label="Repeat"><Repeat size={24} /></button>
+          <button className="dbtn g" onClick={stop} aria-label={patient.strings.done}><Check size={24} /></button>
         </div>
-        <div className="side patient">
-          <h2>{patient.native}</h2>
-          <p className="big">{ex.patientMeaning || "…"}</p>
-          {ex.coaching && <p className="coach"><Chat size={26} /> {ex.coaching}</p>}
-          <p className="small">{ex.patientText}</p>
-        </div>
-      </section>
-
-      {note && <p className="note">{note}</p>}
-      {recap && (
-        <button className="recap" onClick={replayRecap} aria-label="Replay recap">
-          <Speaker size={28} /><Pill size={28} /><span>{recap}</span>
-        </button>
-      )}
-      {debug && <p className="small">{Object.entries(voices).map(([l, ok]) => `${l} ${ok ? "yes" : "NO"}`).join("  ")}</p>}
-
-      <button className={`mic ${phase}`} onClick={start} aria-label="Microphone">
-        {phase === "idle" ? <Mic size={64} /> : <Stop size={64} />}
-      </button>
-
-      <footer className="bar">
-        <button onClick={repeat} aria-label="Repeat"><Repeat size={36} /></button>
-        <button className={slow ? "on" : ""} onClick={() => setSlow((s) => !s)} aria-label="Slow" aria-pressed={slow}><Hourglass size={36} /></button>
-        <button onClick={stop} aria-label={patient.strings.done}><Check size={36} /></button>
-        <button onClick={playSample} aria-label="Play sample conversation"><Play size={36} /></button>
       </footer>
-    </main>
+    </div>
   );
 }

@@ -31,6 +31,11 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/api/phrases")
+def phrase_table() -> list[dict]:
+    return phrases.export()
+
+
 @app.post("/api/turn", response_model=TurnResponse)
 async def turn(req: TurnRequest) -> TurnResponse:
     """One conversation turn. Stateless: nothing is stored or logged."""
