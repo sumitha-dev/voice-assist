@@ -8,6 +8,7 @@ export interface TurnResponse {
   confidence: number;
   needs_confirmation: boolean;
   source: "table" | "llm" | "fallback";
+  nudge?: string;
 }
 
 export async function postTurn(body: {
@@ -56,4 +57,17 @@ export async function postTurnSafe(req: Parameters<typeof postTurn>[0]): Promise
     return localTurn(req) ?? { heard: req.transcript, normalized: req.transcript, translation: "",
       suggested_reply: "", confidence: 0, needs_confirmation: true, source: "fallback" };
   }
+}
+
+/** Recap of what staff said, in the patient's language. Falls back to the last staff lines verbatim. */
+export async function postRecap(patient_lang: Lang, lines: string[]): Promise<string> {
+  try {
+    const r = await fetch("/api/recap", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ patient_lang, lines }),
+    });
+    if (r.ok) return (await r.json()).recap as string;
+  } catch { /* fall through */ }
+  return lines.slice(-2).join(" ");
 }

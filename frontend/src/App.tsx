@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { loadPhrases, postTurnSafe } from "./api";
+import { loadPhrases, postRecap, postTurnSafe } from "./api";
 import { Check, Chat, Hourglass, Mic, Phone, Pill, Play, Repeat, Speaker, SpeakerOff, Stop, Swap, Warning } from "./Icons";
 import { LANGS, type Lang } from "./languages";
 import { SAMPLES, YES, noisyStaffLine } from "./sample";
@@ -17,10 +17,12 @@ interface Exchange {
 }
 
 const EMPTY: Exchange = { staffText: "", patientMeaning: "", coaching: "", patientText: "", staffMeaning: "" };
-const STAFF_LANG: Lang = "ta";
+const STAFF_LANGS: Lang[] = ["ta", "te"];
+const PATIENT_LANGS: Lang[] = ["hi", "te", "ta"];
 
 export default function App() {
   const [patientLang, setPatientLang] = useState<Lang>("hi");
+  const [staffLang, setStaffLang] = useState<Lang>("ta");
   const [phase, setPhase] = useState<Phase>("idle");
   const [ex, setEx] = useState<Exchange>(EMPTY);
   const [slow, setSlow] = useState(false);
@@ -28,11 +30,15 @@ export default function App() {
   const run = useRef(0); // bumps on every start/stop so stale loops exit
   const listener = useRef<Listener | null>(null);
   const history = useRef<string[]>([]);
+  const lastMeaning = useRef("");  // last thing spoken to the patient, for Repeat
+  const replayAsked = useRef(false);
+  const staffLines = useRef<string[]>([]); // what staff said, in the patient's language
+  const [sampleOn, setSampleOn] = useState(false);
   const [recap, setRecap] = useState("");
   const [voices, setVoices] = useState<Record<string, boolean>>({});
   const debug = new URLSearchParams(location.search).has("debug");
   const patient = LANGS[patientLang];
-  const staff = LANGS[STAFF_LANG];
+  const staff = LANGS[staffLang];
 
   useEffect(() => { void loadPhrases(); }, []);
 
@@ -43,10 +49,28 @@ export default function App() {
     return () => speechSynthesis.removeEventListener("voiceschanged", read);
   }, []);
 
+  // The two sides never share a language: picking one moves the other if they would clash.
+  const pickStaff = (l: Lang) => {
+    setStaffLang(l);
+    if (l === patientLang) setPatientLang(PATIENT_LANGS.find((x) => x !== l)!);
+  };
+  const pickPatient = (l: Lang) => {
+    setPatientLang(l);
+    if (l === staffLang) setStaffLang(STAFF_LANGS.find((x) => x !== l)!);
+  };
+  const swapLangs = () => {
+    if (STAFF_LANGS.includes(patientLang) && PATIENT_LANGS.includes(staffLang)) {
+      setStaffLang(patientLang);
+      setPatientLang(staffLang);
+    }
+  };
+
   const stop = useCallback(() => {
     run.current++;
     listener.current?.cancel();
     stopSpeaking();
+    replayAsked.current = false;
+    setSampleOn(false);
     setPhase("idle");
   }, []);
 
@@ -64,10 +88,17 @@ export default function App() {
     const pack = LANGS[lang];
     let noisy = 0, silent = 0, prompted = false;
     while (id === run.current && noisy < 3 && silent < 4) {
+      if (replayAsked.current) {
+        replayAsked.current = false;
+        setPhase("speaking");
+        await speak(lastMeaning.current, patient.locale, slow);
+        if (id !== run.current) return null;
+      }
       setPhase("listening");
       listener.current = listen(pack.locale);
       const heard = await listener.current.result;
       if (id !== run.current) return null;
+      if (!heard && replayAsked.current) continue; // Repeat was tapped: loop top replays, not a silence
       if (!heard) {
         silent++;
         if (!prompted) {
@@ -107,36 +138,65 @@ export default function App() {
     return false;
   };
 
+  /** Spoken recap built only from what staff said; also saved as a replayable card. */
+  const giveRecap = async (id: number) => {
+    if (staffLines.current.length === 0) return;
+    setPhase("translating");
+    const text = await postRecap(patientLang, staffLines.current);
+    if (id !== run.current || !text) return;
+    setRecap(text);
+    setPhase("speaking");
+    await speak(text, patient.locale, slow);
+  };
+
+  const done = async () => {
+    const hadSession = staffLines.current.length > 0 && !sampleOn;
+    stop();
+    if (!hadSession) return;
+    const id = ++run.current;
+    try { await giveRecap(id); } finally { if (id === run.current) setPhase("idle"); }
+  };
+
   const start = async () => {
     if (phase !== "idle") return stop(); // tap mic to interrupt
     const id = ++run.current;
     setNote(null);
     setEx(EMPTY);
+    setRecap("");
+    staffLines.current = [];
+    history.current = [];
     try {
       setPhase("speaking");
       await speak(patient.strings.welcome, patient.locale, slow);
       while (id === run.current) {
         // 1. staff speaks
-        const s = await hear(id, STAFF_LANG);
+        const s = await hear(id, staffLang);
         if (!s) break;
         setPhase("translating");
         const t = await postTurnSafe({
-          transcript: s.transcript, speaker: "staff", source_lang: STAFF_LANG, target_lang: patientLang,
+          transcript: s.transcript, speaker: "staff", source_lang: staffLang, target_lang: patientLang,
           recognition_confidence: s.confidence, history: history.current,
         });
         if (id !== run.current) break;
         if (t.source === "fallback" || t.confidence < 0.4 || !t.translation) { await handoff(id); break; }
         history.current.push(t.normalized);
+        lastMeaning.current = t.translation;
+        staffLines.current.push(t.translation);
         setEx((e) => ({ ...e, staffText: s.transcript, patientMeaning: t.translation, coaching: t.suggested_reply, patientText: "", staffMeaning: "" }));
         setPhase("speaking");
         await speak(t.translation, patient.locale, slow);
         if (t.suggested_reply) await speak(t.suggested_reply, patient.locale, slow);
+        if (t.nudge && id === run.current) await speak(t.nudge, patient.locale, slow);
         // 2. patient replies
         const p = await hear(id, patientLang);
         if (!p) break;
+        if (patient.strings.doneWords.some((w) => p.transcript.toLowerCase().includes(w))) {
+          await giveRecap(id);
+          break;
+        }
         setPhase("translating");
         const r = await postTurnSafe({
-          transcript: p.transcript, speaker: "patient", source_lang: patientLang, target_lang: STAFF_LANG,
+          transcript: p.transcript, speaker: "patient", source_lang: patientLang, target_lang: staffLang,
           recognition_confidence: p.confidence, history: history.current,
         });
         if (id !== run.current) break;
@@ -160,8 +220,9 @@ export default function App() {
 
   const playSample = async () => {
     if (phase !== "idle") return stop();
-    if (patientLang === "ta") return;
+    if (patientLang === "ta" || staffLang !== "ta") return;
     const id = ++run.current;
+    setSampleOn(true);
     const sample = SAMPLES[patientLang];
     const alive = () => id === run.current;
     const say = async (text: string, locale: string) => {
@@ -181,6 +242,7 @@ export default function App() {
       } else if (step.kind === "staff") {
         setPhase("listening");
         await new Promise((r) => setTimeout(r, 700));
+        lastMeaning.current = step.patientMeaning;
         setEx((e) => ({ ...e, staffText: step.text, patientMeaning: step.patientMeaning, coaching: step.coaching, patientText: "", staffMeaning: "" }));
         await say(step.text, staff.locale);
         if (!alive()) return;
@@ -209,6 +271,7 @@ export default function App() {
     setRecap(sample.recap);
     setNote(null);
     await say(sample.recap, patient.locale);
+    setSampleOn(false);
     setPhase("idle");
   };
 
@@ -219,11 +282,18 @@ export default function App() {
     setPhase("idle");
   };
 
+  /** Repeat the last line to the patient. Works idle or mid-conversation (interrupts listening, resumes after). */
   const repeat = async () => {
-    if (phase !== "idle" || !ex.patientMeaning) return;
-    setPhase("speaking");
-    await speak(ex.patientMeaning, patient.locale, slow);
-    setPhase("idle");
+    if (!lastMeaning.current || sampleOn) return;
+    if (phase === "idle") {
+      setPhase("speaking");
+      await speak(lastMeaning.current, patient.locale, slow);
+      setPhase("idle");
+      return;
+    }
+    replayAsked.current = true;
+    listener.current?.cancel();
+    stopSpeaking();
   };
 
   const label = (p: Phase) => (p === "idle" ? "" : patient.strings[p]);
@@ -244,14 +314,22 @@ export default function App() {
           <div className="logo"><span><Mic size={20} /></span></div>
           <div><b>Bhasha<i>Flow</i></b><small>Clinic voice interpreter</small></div>
         </div>
+        <button className="sample" onClick={playSample} aria-label="Play sample conversation"
+          disabled={phase === "idle" && (staffLang !== "ta" || patientLang === "ta")}><Play size={20} /></button>
         <div className="pair" aria-live="polite">
-          <span className="chip"><span className="dot a" />{staff.native}</span>
-          <span className="swap"><Swap size={14} /></span>
+          <span className="chip">
+            <span className="dot a" />
+            <select aria-label="Staff language" value={staffLang} disabled={phase !== "idle"}
+              onChange={(e) => pickStaff(e.target.value as Lang)}>
+              {STAFF_LANGS.map((l) => <option key={l} value={l}>{LANGS[l].native}</option>)}
+            </select>
+          </span>
+          <button className="swap" onClick={swapLangs} disabled={phase !== "idle"} aria-label="Swap languages"><Swap size={14} /></button>
           <span className="chip">
             <span className="dot e" />
             <select aria-label="Patient language" value={patientLang} disabled={phase !== "idle"}
-              onChange={(e) => setPatientLang(e.target.value as Lang)}>
-              {(["hi", "te"] as Lang[]).map((l) => <option key={l} value={l}>{LANGS[l].native}</option>)}
+              onChange={(e) => pickPatient(e.target.value as Lang)}>
+              {PATIENT_LANGS.map((l) => <option key={l} value={l}>{LANGS[l].native}</option>)}
             </select>
           </span>
         </div>
@@ -282,7 +360,6 @@ export default function App() {
               {phase === "speaking" && <span className="badge e"><Speaker size={14} />{patient.strings.speaking}</span>}
               {phase === "translating" && <span className="badge e"><Swap size={14} />{patient.strings.translating}</span>}
             </div>
-            <button className="iconbtn" onClick={repeat} aria-label="Repeat"><Speaker size={18} /></button>
           </div>
           <div className="pbody">
             <p className="big">{ex.patientMeaning || <span className="empty">…</span>}</p>
@@ -305,15 +382,18 @@ export default function App() {
           <button className={`dbtn ${slow ? "on" : ""}`} onClick={() => setSlow((v) => !v)} aria-label="Slow" aria-pressed={slow}>
             <Hourglass size={24} />
           </button>
-          <button className="dbtn a" onClick={playSample} aria-label="Play sample conversation"><Play size={24} /></button>
           <div className={`herowrap ${phase === "listening" ? "live" : ""}`}>
             <span className="ring r2" /><span className="ring r1" />
             <button className={`hero ${phase === "idle" ? "" : "busy"}`} onClick={start} aria-label="Microphone">
               {phase === "idle" ? <Mic size={32} /> : <Stop size={30} />}
             </button>
           </div>
-          <button className="dbtn i" onClick={repeat} aria-label="Repeat"><Repeat size={24} /></button>
-          <button className="dbtn g" onClick={stop} aria-label={patient.strings.done}><Check size={24} /></button>
+          <div className="herowrap">
+            <button className="hero replay" onClick={repeat} aria-label="Repeat" disabled={sampleOn || !ex.patientMeaning}>
+              <Speaker size={32} />
+            </button>
+          </div>
+          <button className="dbtn g" onClick={done} aria-label={patient.strings.done}><Check size={24} /></button>
         </div>
       </footer>
     </div>

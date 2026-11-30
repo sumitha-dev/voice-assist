@@ -19,6 +19,7 @@ export interface LangPack {
     readback: (heard: string) => string;
     yesWords: string[];
     noWords: string[];
+    doneWords: string[];
   };
 }
 
@@ -36,6 +37,7 @@ export const LANGS: Record<Lang, LangPack> = {
       readback: (t) => `मैंने सुना: ${t}। सही है? हाँ बोलिए या नहीं बोलिए।`,
       yesWords: ["हाँ", "हां", "जी", "haan", "han", "yes"],
       noWords: ["नहीं", "नही", "ना ", "nahin", "nahi", "no"],
+      doneWords: ["खत्म", "खतम", "khatam"],
     },
   },
   te: {
@@ -51,6 +53,7 @@ export const LANGS: Record<Lang, LangPack> = {
       readback: (t) => `నేను విన్నాను: ${t}. సరేనా? అవును అనండి లేదా కాదు అనండి.`,
       yesWords: ["అవును", "ఔను", "avunu", "yes"],
       noWords: ["కాదు", "లేదు", "kaadu", "no"],
+      doneWords: ["అయింది", "అయిపోయింది", "ayindi"],
     },
   },
   ta: {
@@ -66,6 +69,7 @@ export const LANGS: Record<Lang, LangPack> = {
       readback: (t) => `நான் கேட்டது: ${t}. சரியா? ஆமா அல்லது இல்லை என்று சொல்லுங்கள்.`,
       yesWords: ["ஆமா", "ஆம்", "yes"],
       noWords: ["இல்லை", "no"],
+      doneWords: ["முடிந்தது"],
     },
   },
 };

@@ -4,9 +4,9 @@ import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import phrases, safety
+from . import nextq, phrases, safety
 from .llm import Provider, get_provider
-from .schemas import TurnRequest, TurnResponse
+from .schemas import RecapRequest, RecapResponse, TurnRequest, TurnResponse
 
 app = FastAPI(title="Voice Clinic Interpreter")
 app.add_middleware(
@@ -34,6 +34,17 @@ def health() -> dict[str, str]:
 @app.get("/api/phrases")
 def phrase_table() -> list[dict]:
     return phrases.export()
+
+
+@app.post("/api/recap", response_model=RecapResponse)
+async def recap(req: RecapRequest) -> RecapResponse:
+    """Spoken recap built only from what staff said. Stateless; nothing is stored."""
+    try:
+        text = await provider().recap(req)
+        return RecapResponse(recap=text, source="llm")
+    except (httpx.HTTPError, KeyError, ValueError):
+        # Model unavailable: fall back to the last staff lines verbatim, never anything new.
+        return RecapResponse(recap=" ".join(req.lines[-2:]), source="fallback")
 
 
 @app.post("/api/turn", response_model=TurnResponse)
@@ -65,4 +76,9 @@ async def turn(req: TurnRequest) -> TurnResponse:
                 source="fallback",
             )
     patient_lang = req.target_lang if req.speaker == "staff" else req.source_lang
-    return safety.enforce(resp, patient_lang)
+    resp = safety.enforce(resp, patient_lang)
+    if req.speaker == "staff" and resp.source != "fallback":
+        resp = resp.model_copy(update={
+            "nudge": nextq.next_nudge([*req.history, req.transcript, resp.normalized], patient_lang)
+        })
+    return resp

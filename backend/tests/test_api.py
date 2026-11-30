@@ -76,3 +76,41 @@ def test_patient_allergy_table_hit_still_needs_confirmation():
 def test_phrases_endpoint():
     data = client.get("/api/phrases").json()
     assert len(data) >= 30 and {"source", "text", "translations"} <= set(data[0])
+
+
+def test_recap_mock_uses_only_given_lines():
+    lines = ["a", "b", "c"]
+    r = client.post("/api/recap", json={"patient_lang": "hi", "lines": lines}).json()
+    assert r["recap"] == "b c"
+
+
+def test_recap_falls_back_to_staff_lines_on_model_error(monkeypatch):
+    import httpx
+    from app import main
+
+    class Down:
+        async def recap(self, req):
+            raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(main, "_provider", Down())
+    r = client.post("/api/recap", json={"patient_lang": "hi", "lines": ["x", "y"]}).json()
+    assert r == {"recap": "x y", "source": "fallback"}
+
+
+def test_recap_requires_lines():
+    assert client.post("/api/recap", json={"patient_lang": "hi", "lines": []}).status_code == 422
+
+
+def test_nudge_follows_checklist():
+    from app.nextq import NUDGES, next_nudge
+
+    assert next_nudge([], "hi") == NUDGES["hi"]["duration"]
+    assert next_nudge(["எத்தனை நாளா காய்ச்சல் இருக்கு"], "hi") == NUDGES["hi"]["allergy"]
+    assert next_nudge(["எத்தனை நாளா காய்ச்சல்", "ஏதாவது அலர்ஜி இருக்கா"], "te") == NUDGES["te"]["other_meds"]
+
+
+def test_staff_turn_returns_nudge_and_patient_turn_does_not():
+    r = client.post("/api/turn", json=body(transcript="எத்தனை நாளா காய்ச்சல் இருக்கு?")).json()
+    assert "एलर्जी" in r["nudge"]
+    p = client.post("/api/turn", json=body(transcript="हाँ", speaker="patient", source_lang="hi", target_lang="ta")).json()
+    assert p["nudge"] == ""

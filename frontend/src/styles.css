@@ -101,3 +101,9 @@ button { cursor: pointer; }
 }
 .hero:active { transform: scale(.95); }
 .hero.busy { background: #334155; border-color: #475569; color: #e2e8f0; box-shadow: none; }
+.hero.replay { background: linear-gradient(180deg, #6ee7b7, #34d399 50%, #10b981); border-color: #a7f3d0; box-shadow: 0 10px 25px rgba(16, 185, 129, .35); }
+.hero:disabled { opacity: .4; box-shadow: none; }
+.sample { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: rgba(30, 41, 59, .9); border: 1px solid rgba(51, 65, 85, .6); color: var(--amber-l); }
+@media (max-width: 420px) { .brand small { display: none; } .top { padding: 0 10px; gap: 8px; } }
+.swap:disabled, .chip select:disabled { opacity: .5; }
+.sample:disabled { opacity: .35; }

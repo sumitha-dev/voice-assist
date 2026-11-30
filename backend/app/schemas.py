@@ -26,3 +26,15 @@ class TurnResponse(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0)
     needs_confirmation: bool
     source: Literal["table", "llm", "fallback"] = "llm"
+    nudge: str = ""  # staff turns only: what the doctor will likely ask next
+
+
+class RecapRequest(BaseModel):
+    patient_lang: Lang
+    # What staff said, already translated into the patient's language, oldest first.
+    lines: list[str] = Field(min_length=1, max_length=30)
+
+
+class RecapResponse(BaseModel):
+    recap: str
+    source: Literal["llm", "fallback"] = "llm"

@@ -6,7 +6,7 @@ from typing import Protocol
 
 import httpx
 
-from .schemas import TurnRequest, TurnResponse
+from .schemas import Lang, RecapRequest, TurnRequest, TurnResponse
 
 LANG_NAMES = {"hi": "Hindi", "ta": "Tamil", "te": "Telugu"}
 
@@ -21,12 +21,23 @@ For speaker=patient, suggested_reply is "". confidence is 0..1. needs_confirmati
 dosage, allergy, pregnancy, age, duration or number."""
 
 
+RECAP_PROMPT = """You are given what a clinic staff member said to a patient, already in {lang}.
+Write a short spoken recap in simple {lang} (at most 3 sentences) of ONLY the medicine
+instructions, tests and follow-up that appear in those lines. Add nothing that is not there:
+no new doses, drugs, advice or numbers. If there are no such instructions, return an empty string.
+Return plain text only."""
+
+
 class Provider(Protocol):
     async def translate(self, req: TurnRequest) -> TurnResponse: ...
+    async def recap(self, req: RecapRequest) -> str: ...
 
 
 class MockProvider:
     """Canned output so the whole stack runs with no API key."""
+
+    async def recap(self, req: RecapRequest) -> str:
+        return " ".join(req.lines[-2:])
 
     async def translate(self, req: TurnRequest) -> TurnResponse:
         staff = req.speaker == "staff"
@@ -62,6 +73,21 @@ class GeminiProvider:
             r.raise_for_status()
         text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
         return TurnResponse(**json.loads(text), source="llm")
+
+    async def recap(self, req: RecapRequest) -> str:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        async with httpx.AsyncClient(timeout=self.timeout * 2) as client:
+            r = await client.post(url, params={"key": self.api_key}, json=_gemini_recap_body(req))
+            r.raise_for_status()
+        return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+
+
+def _gemini_recap_body(req: RecapRequest) -> dict:
+    return {
+        "systemInstruction": {"parts": [{"text": RECAP_PROMPT.format(lang=LANG_NAMES[req.patient_lang])}]},
+        "contents": [{"role": "user", "parts": [{"text": "\n".join(req.lines)}]}],
+        "generationConfig": {"temperature": 0.1},
+    }
 
 
 def get_provider() -> Provider:
