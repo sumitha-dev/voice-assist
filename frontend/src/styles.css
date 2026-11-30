@@ -76,7 +76,7 @@ button { cursor: pointer; }
 .debug { color: var(--slate); font-size: .8rem; text-align: center; margin: 0; }
 .warn { padding: 24px; text-align: center; color: var(--amber-l); font-size: 1.3rem; }
 
-/* floating glass dock (matches BhashaFlow design) */
+/* floating glass dock (matches dock design) */
 .dock-wrap { position: fixed; left: 0; right: 0; bottom: max(24px, env(safe-area-inset-bottom)); z-index: 50; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
 .dock {
   pointer-events: auto; width: 100%; max-width: 576px; padding: 12px; border-radius: 24px;
@@ -118,3 +118,6 @@ button { cursor: pointer; }
 /* Repeat: same size as the mic, sits beside it */
 .hero.replay { background: linear-gradient(180deg, #a5b4fc, #818cf8 50%, #6366f1); border-color: #c7d2fe; box-shadow: 0 20px 25px -5px rgba(99, 102, 241, .4), 0 8px 10px -6px rgba(99, 102, 241, .4); }
 .hero.replay:disabled { opacity: .4; box-shadow: none; transform: none; }
+.brand > div { min-width: 0; }
+.brand b { display: block; line-height: 1.15; }
+@media (max-width: 420px) { .brand b { font-size: .9rem; } }

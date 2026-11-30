@@ -28,7 +28,7 @@ export const Warning = (p: P) => (<Icon {...p}><path d="M12 3l10 18H2z" /><path 
 export const Pill = (p: P) => (<Icon {...p}><rect x="2" y="8" width="20" height="8" rx="4" transform="rotate(-35 12 12)" /><path d="M9 7.5l6 9" /></Icon>);
 export const Chat = (p: P) => (<Icon {...p}><path d="M4 5h16v11H9l-5 4z" /></Icon>);
 
-// Exact glyphs from the BhashaFlow dock design (24x24, stroke 2).
+// Exact glyphs from the dock design (24x24, stroke 2).
 export const SwapV = (p: P) => (<Icon {...p}><path d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4" /></Icon>);
 export const Clock = (p: P) => (<Icon {...p}><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></Icon>);
 export const CheckCircle = (p: P) => (<Icon {...p}><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></Icon>);

@@ -125,3 +125,56 @@ def test_telugu_to_hindi_and_tamil_table_hits():
 def test_hindi_staff_to_telugu_patient():
     r = client.post("/api/turn", json=body(transcript="क्या आपको बुखार है?", source_lang="hi", target_lang="te")).json()
     assert r["source"] == "table" and "జ్వరం" in r["translation"]
+
+
+def test_extract_json_handles_think_blocks_and_fences():
+    from app.llm import extract_json
+
+    raw = '<think>hmm {not json}</think>\n```json\n{"translation": "t", "b": "x"}\n```'
+    assert extract_json(raw) == {"translation": "t", "b": "x"}
+
+
+def test_extract_json_rejects_prose():
+    import pytest
+    from app.llm import extract_json
+
+    with pytest.raises(ValueError):
+        extract_json("sorry, I cannot")
+
+
+def test_extract_json_survives_braces_in_reasoning():
+    from app.llm import extract_json
+
+    raw = 'I will output {heard, normalized} as JSON.\n{"heard": "a", "translation": "b", "x": {"y": 1}}\nDone {ok}.'
+    assert extract_json(raw)["translation"] == "b"
+
+
+def test_bad_extra_body_env_gives_clear_error(monkeypatch):
+    import pytest
+    from app.llm import get_provider
+
+    monkeypatch.setenv("LLM_PROVIDER", "sarvam")
+    monkeypatch.setenv("SARVAM_API_KEY", "x")
+    monkeypatch.setenv("SARVAM_EXTRA_BODY", "{max_tokens:300}")
+    with pytest.raises(ValueError, match="single quotes"):
+        get_provider()
+
+
+def test_extract_json_rejects_none_reply():
+    import pytest
+    from app.llm import extract_json
+
+    with pytest.raises(ValueError):
+        extract_json(None)  # type: ignore[arg-type]
+
+
+def test_provider_returning_garbage_is_a_fallback_not_a_500(monkeypatch):
+    from app import main
+
+    class Broken:
+        async def translate(self, req):
+            raise TypeError("expected string, got NoneType")
+
+    monkeypatch.setattr(main, "_provider", Broken())
+    r = client.post("/api/turn", json=body())
+    assert r.status_code == 200 and r.json()["source"] == "fallback"

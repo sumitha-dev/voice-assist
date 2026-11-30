@@ -35,6 +35,7 @@ export default function App() {
   const staffLines = useRef<string[]>([]); // what staff said, in the patient's language
   const [sampleOn, setSampleOn] = useState(false);
   const [recap, setRecap] = useState("");
+  const [heardDbg, setHeardDbg] = useState("");
   const [voices, setVoices] = useState<Record<string, boolean>>({});
   const debug = new URLSearchParams(location.search).has("debug");
   const patient = LANGS[patientLang];
@@ -98,6 +99,7 @@ export default function App() {
       listener.current = listen(pack.locale);
       const heard = await listener.current.result;
       if (id !== run.current) return null;
+      if (heard) setHeardDbg(`${pack.locale}: "${heard.transcript}"  confidence=${heard.rawConfidence}`);
       if (!heard && replayAsked.current) continue; // Repeat was tapped: loop top replays, not a silence
       if (!heard) {
         silent++;
@@ -312,7 +314,7 @@ export default function App() {
       <header className="top">
         <div className="brand">
           <div className="logo"><span><Mic size={20} /></span></div>
-          <div><b>Bhasha<i>Flow</i></b><small>Clinic voice interpreter</small></div>
+          <div><b>Voice <i>Clinic</i> Interpreter</b></div>
         </div>
         <button className="sample" onClick={playSample} aria-label="Play sample conversation"
           disabled={phase === "idle" && (staffLang !== "ta" || patientLang === "ta")}><Play size={20} /></button>
@@ -374,6 +376,7 @@ export default function App() {
             <Speaker size={28} /><Pill size={28} /><span>{recap}</span>
           </button>
         )}
+        {debug && heardDbg && <p className="debug">{heardDbg}</p>}
         {debug && <p className="debug">{Object.entries(voices).map(([l, ok]) => `${l} ${ok ? "yes" : "NO"}`).join("  ")}</p>}
       </main>
 

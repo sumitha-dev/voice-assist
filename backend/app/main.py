@@ -1,3 +1,4 @@
+import logging
 import os
 
 import httpx
@@ -7,6 +8,22 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import nextq, phrases, safety
 from .llm import Provider, get_provider
 from .schemas import RecapRequest, RecapResponse, TurnRequest, TurnResponse
+
+log = logging.getLogger("uvicorn.error")
+
+
+def _why(exc: Exception) -> str:
+    """Safe failure reason for logs: error type, HTTP status and Google's message. Never the transcript or key."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        try:
+            msg = exc.response.json().get("error", {}).get("message", "")
+        except ValueError:
+            msg = ""
+        return f"HTTP {exc.response.status_code}: {msg[:300]}"
+    if isinstance(exc, ValueError):
+        return f"{type(exc).__name__}: {str(exc)[:300]}"
+    return type(exc).__name__
+
 
 app = FastAPI(title="Voice Clinic Interpreter")
 app.add_middleware(
@@ -42,7 +59,8 @@ async def recap(req: RecapRequest) -> RecapResponse:
     try:
         text = await provider().recap(req)
         return RecapResponse(recap=text, source="llm")
-    except (httpx.HTTPError, KeyError, ValueError):
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+        log.warning("recap call failed: %s", _why(exc))
         # Model unavailable: fall back to the last staff lines verbatim, never anything new.
         return RecapResponse(recap=" ".join(req.lines[-2:]), source="fallback")
 
@@ -64,7 +82,8 @@ async def turn(req: TurnRequest) -> TurnResponse:
     else:
         try:
             resp = await provider().translate(req)
-        except (httpx.HTTPError, KeyError, ValueError):
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            log.warning("model call failed: %s", _why(exc))
             # Model down, slow or malformed: tell the client to fall back / hand off.
             resp = TurnResponse(
                 heard=req.transcript,

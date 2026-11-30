@@ -2,7 +2,10 @@
 
 export interface Heard {
   transcript: string;
+  /** Usable confidence 0..1. Chrome often reports 0 for "no score", which we treat as unknown (0.7). */
   confidence: number;
+  /** What the browser actually reported, for ?debug. */
+  rawConfidence: number;
 }
 
 type Rec = {
@@ -37,7 +40,8 @@ export function listen(locale: string, silenceMs = 6000): Listener {
     timer = window.setTimeout(() => rec.stop(), silenceMs);
     rec.onresult = (e) => {
       const alt = e.results[0][0];
-      got = { transcript: alt.transcript, confidence: alt.confidence ?? 0.5 };
+      const raw = typeof alt.confidence === "number" ? alt.confidence : 0;
+      got = { transcript: alt.transcript, confidence: raw > 0 ? raw : 0.7, rawConfidence: raw };
     };
     rec.onerror = (e) => {
       if (e.error === "no-speech" || e.error === "aborted") return;
